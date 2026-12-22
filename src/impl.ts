@@ -1,18 +1,17 @@
 import type { LocalContext } from '@/context'
 import { Buffer } from 'node:buffer'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { delay, retry } from 'es-toolkit'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { delay } from 'es-toolkit'
 import { PDFDocument } from 'pdf-lib'
 import {
   DEFAULT_IGNORE_COMPLETED,
   DEFAULT_OVERWRITE,
   DEFAULT_TO_PDF,
   DELAY_BETWEEN_REQUESTS_MS,
-  MAX_RETRY_ATTEMPTS,
   OUTPUT_BASE_DIR,
 } from '@/constants'
-import { scrapeData } from '@/lib/scraper'
+import { fetchWithRetry, scrapeData } from '@/lib/scraper'
 import { logger } from '@/logger/logger'
 
 type CommandFlags = {
@@ -31,7 +30,9 @@ type DocumentResult = {
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return error instanceof Error
+    ? error.message
+    : String(error)
 }
 
 export default async function (
@@ -40,9 +41,9 @@ export default async function (
   ...documentNames: string[]
 ): Promise<void> {
   const outDirFlag = flags.outDir ?? OUTPUT_BASE_DIR
-  const toPdfFlag = flags.toPdf || DEFAULT_TO_PDF
-  const ignoreCompletedFlag = flags.ignoreCompleted || DEFAULT_IGNORE_COMPLETED
-  const overwriteFlag = flags.overwrite || DEFAULT_OVERWRITE
+  const toPdfFlag = flags.toPdf ?? DEFAULT_TO_PDF
+  const ignoreCompletedFlag = flags.ignoreCompleted ?? DEFAULT_IGNORE_COMPLETED
+  const overwriteFlag = flags.overwrite ?? DEFAULT_OVERWRITE
   const fromFileFlag = flags.fromFile
 
   let bookNames = documentNames
@@ -54,7 +55,10 @@ export default async function (
         .split('\n')
         .map(line => line.trim())
         .filter(line => line.length > 0)
-      bookNames = [...bookNames, ...namesFromFile]
+      bookNames = [
+        ...bookNames,
+        ...namesFromFile,
+      ]
     }
     catch (error) {
       logger.error(
@@ -95,7 +99,7 @@ export default async function (
     await mkdir(documentOutputPath, { recursive: true })
 
     // Skip if PDF already exists
-    if (ignoreCompletedFlag && toPdfFlag && existsSync(pdfPath)) {
+    if (ignoreCompletedFlag && !overwriteFlag && toPdfFlag && existsSync(pdfPath)) {
       logger.info(`PDF already exists at ${pdfPath}, skipping document.`)
       return { documentName, errors }
     }
@@ -143,20 +147,15 @@ export default async function (
         const filename = imageData.name
         const filePath = `${documentOutputPath}/${filename}`
 
-        const response = await retry(async () => {
-          const response = await fetch(imageData.url)
-          if (!response.ok) {
-            await delay(DELAY_BETWEEN_REQUESTS_MS)
-            throw new Error(response.statusText)
-          }
-          return response
-        }, MAX_RETRY_ATTEMPTS)
+        const response = await fetchWithRetry(imageData.url)
+        const buffer = Buffer.from(await response.arrayBuffer())
 
-        const arrayBuffer: ArrayBuffer = await response.arrayBuffer()
-        const buffer = Buffer.from(arrayBuffer)
-
-        await writeFile(filePath, buffer)
+        // Rename after writing so an interrupted run leaves no truncated image
+        await writeFile(`${filePath}.part`, buffer)
+        await rename(`${filePath}.part`, filePath)
         logger.info(`Saved image to ${filePath}`)
+
+        await delay(DELAY_BETWEEN_REQUESTS_MS)
       }
       catch (error) {
         errors.push(`image: ${getErrorMessage(error)}`)
@@ -214,7 +213,6 @@ export default async function (
     }
 
     return {
-      documentName,
       documentName,
       errors,
     }

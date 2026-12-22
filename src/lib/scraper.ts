@@ -1,4 +1,4 @@
-import { delay, retry } from 'es-toolkit'
+import { retry } from 'es-toolkit'
 import {
   DEFAULT_IMAGE_HEIGHT,
   DELAY_BETWEEN_REQUESTS_MS,
@@ -11,9 +11,28 @@ type ImageData = {
   name: string
 }
 
+async function fetchWithRetry(url: string): Promise<Response> {
+  let status = 0
+
+  return retry(async () => {
+    const response = await fetch(url)
+    status = response.status
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText} (${url})`)
+    }
+    return response
+  }, {
+    retries: MAX_RETRY_ATTEMPTS,
+    // Exponential backoff, capped at one minute, to ride out rate limits
+    delay: attempts => Math.min(DELAY_BETWEEN_REQUESTS_MS * 2 ** attempts, 60_000),
+    // Client errors such as 403 or 404 do not change on retry
+    shouldRetry: () => status < 400 || status >= 500 || status === 429,
+  })
+}
+
 async function scrapeData(
   documentName: string,
-  height = DEFAULT_IMAGE_HEIGHT,
+  height?: number,
   width?: number,
 ): Promise<{
   images: ImageData[]
@@ -21,19 +40,17 @@ async function scrapeData(
 }> {
   const manifestUrl = `https://digi.vatlib.it/iiif/${documentName}/manifest.json`
 
-  const manifest = await retry(async () => {
-    const response = await fetch(manifestUrl)
-    if (!response.ok) {
-      await delay(DELAY_BETWEEN_REQUESTS_MS)
-      throw new Error(`HTTP ${response.status} ${response.statusText}`)
-    }
-    return response.json()
-  }, MAX_RETRY_ATTEMPTS)
+  const manifest = await (await fetchWithRetry(manifestUrl)).json()
 
   logger.info(`Fetched manifest from ${manifestUrl}`)
 
-  // IIIF size: "w,h" fits within the box (keeps aspect ratio), ",h" scales by height
-  const size = width != null ? `!${width},${height}` : `,${height}`
+  // IIIF size: "!w,h" fits within the box (keeps aspect ratio), "w," or ",h" scales by one side
+  let size = `,${height ?? DEFAULT_IMAGE_HEIGHT}`
+  if (width !== undefined) {
+    size = height === undefined
+      ? `${width},`
+      : `!${width},${height}`
+  }
 
   // @ts-expect-error - manifest type is unknown
   // eslint-disable-next-line ts/no-unsafe-assignment, ts/no-unsafe-call, ts/no-unsafe-member-access
@@ -54,4 +71,4 @@ async function scrapeData(
   return { images, manifest }
 }
 
-export { scrapeData }
+export { fetchWithRetry, scrapeData }
