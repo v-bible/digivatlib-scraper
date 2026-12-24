@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.4](https://github.com/v-bible/digivatlib-scraper/compare/v1.0.3...v1.0.4) (2026-12-24)
+
+
+### Bug Fixes
+
+* migrate to antfu eslint ([93554d1](https://github.com/v-bible/digivatlib-scraper/commit/93554d18e5fa76d338d7802a0ff9262e0ae5c237))
+* migrate to tsdown ([93554d1](https://github.com/v-bible/digivatlib-scraper/commit/93554d18e5fa76d338d7802a0ff9262e0ae5c237))
+* update scrape handling ([b8ed0d5](https://github.com/v-bible/digivatlib-scraper/commit/b8ed0d50c8728a1563102fffc0d03301a60d8556))
+
 ## [1.0.3](https://github.com/v-bible/digivatlib-scraper/compare/v1.0.2...v1.0.3) (2026-04-29)
 
 
