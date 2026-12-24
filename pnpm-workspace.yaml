@@ -1,3 +1,15 @@
+minimumReleaseAgeExcludePrune: true
+minimumReleaseAgeExclude:
+  - globals@17.15.1
+
+trustPolicy: no-downgrade
+shellEmulator: true
+saveExact: true
+
+allowBuilds:
+  esbuild: false
+  unrs-resolver: false
+
 ignoredBuiltDependencies:
   - esbuild
   - unrs-resolver
